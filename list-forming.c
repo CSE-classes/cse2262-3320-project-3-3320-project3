@@ -56,41 +56,37 @@ struct Node* generate_data_node()
 
 void * producer_thread( void *arg)
 {
-    bind_thread_to_cpu(*((int*)arg));//bind this thread to a CPU
+    bind_thread_to_cpu(*((int*)arg));
 
-    struct Node * ptr, tmp;
-    int counter = 0;  
+    struct Node *local_head = NULL, *local_tail = NULL;
 
-    /* generate and attach K nodes to the global list */
-    while( counter  < K )
-    {
-        ptr = generate_data_node();
+    for (int i = 0; i < K; i++) {
+        struct Node* ptr = generate_data_node();
+        if (!ptr) continue;
 
-        if( NULL != ptr )
-        {
-            while(1)
-            {
-		/* access the critical region and add a node to the global list */
-                if( !pthread_mutex_trylock(&mutex_lock) )
-                {
-                    ptr->data  = 1;//generate data
-		    /* attache the generated node to the global list */
-                    if( List->header == NULL )
-                    {
-                        List->header = List->tail = ptr;
-                    }
-                    else
-                    {
-                        List->tail->next = ptr;
-                        List->tail = ptr;
-                    }                    
-                    pthread_mutex_unlock(&mutex_lock);
-                    break;
-                }
-            }           
+        ptr->data = 1;
+
+        if (local_head == NULL) {
+            local_head = local_tail = ptr;
+        } else {
+            local_tail->next = ptr;
+            local_tail = ptr;
         }
-        ++counter;
     }
+
+    pthread_mutex_lock(&mutex_lock);
+
+    if (List->header == NULL) {
+        List->header = local_head;
+        List->tail = local_tail;
+    } else {
+        List->tail->next = local_head;
+        List->tail = local_tail;
+    }
+
+    pthread_mutex_unlock(&mutex_lock);
+
+    pthread_exit(NULL);
 }
 
 int main(int argc, char* argv[])
@@ -100,66 +96,40 @@ int main(int argc, char* argv[])
     int NUM_PROCS;//number of CPU
     int* cpu_array = NULL;
 
-    struct Node  *tmp,*next;
     struct timeval starttime, endtime;
 
     num_threads = atoi(argv[1]); //read num_threads from user
     pthread_t producer[num_threads];
     NUM_PROCS = sysconf(_SC_NPROCESSORS_CONF);//get number of CPU
-    if( NUM_PROCS > 0)
-    {
-        cpu_array = (int *)malloc(NUM_PROCS*sizeof(int));
-        if( cpu_array == NULL )
-        {
-            printf("Allocation failed!\n");
-            exit(0);
-        }
-        else
-        {
-            for( i = 0; i < NUM_PROCS; i++)
-               cpu_array[i] = i;
-        }
-
-    }
+    cpu_array = (int*)malloc(NUM_PROCS * sizeof(int));
+    for (i = 0; i < NUM_PROCS; i++)
+        cpu_array[i] = i;
 
     pthread_mutex_init(&mutex_lock, NULL);
 
-    List = (struct list *)malloc(sizeof(struct list));
-    if( NULL == List )
-    {
-       printf("End here\n");
-       exit(0);	
-    }
+    List = (struct list*)malloc(sizeof(struct list));
     List->header = List->tail = NULL;
 
-    gettimeofday(&starttime,NULL); //get program start time
-    for( i = 0; i < num_threads; i++ )
-    {
-        pthread_create(&(producer[i]), NULL, (void *) producer_thread, &cpu_array[i%NUM_PROCS]); 
+    gettimeofday(&starttime, NULL);
+
+    for (i = 0; i < num_threads; i++) {
+        pthread_create(&producer[i], NULL, producer_thread, &cpu_array[i % NUM_PROCS]);
     }
 
-    for( i = 0; i < num_threads; i++ )
-    {
-        if(producer[i] != 0)
-        {
-            pthread_join(producer[i],NULL);
-        }
+    for (i = 0; i < num_threads; i++) {
+        pthread_join(producer[i], NULL);
     }
 
-    gettimeofday(&endtime,NULL); //get the finish time
+    gettimeofday(&endtime, NULL);
 
-    if( List->header != NULL )
-    {
-        next = tmp = List->header;
-        while( tmp != NULL )
-        {  
-           next = tmp->next;
-           free(tmp);
-           tmp = next;
-        }            
+    struct Node *tmp = List->header, *next;
+    while (tmp) {
+        next = tmp->next;
+        free(tmp);
+        tmp = next;
     }
-    if( cpu_array!= NULL)
-       free(cpu_array);
+
+    free(cpu_array);
     /* calculate program runtime */
     printf("Total run time is %ld microseconds.\n", (endtime.tv_sec-starttime.tv_sec) * 1000000+(endtime.tv_usec-starttime.tv_usec));
     return 0; 
